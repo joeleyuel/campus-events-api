@@ -1,16 +1,24 @@
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 
 import { Event } from './interfaces/event.interface';
 import { Session } from './interfaces/session.interface';
 import { CreateEventDto } from './dto/create-event.dto';
 import { FindEventsQueryDto } from './dto/find-events-query.dto';
+import { UpdateEventDto } from './dto/update-event.dto';
+import { CreateSessionDto } from './dto/create-session.dto';
+import { UpdateSessionDto } from './dto/update-session.dto';
 
 @Injectable()
 export class EventsService {
   private events: Event[] = [
     {
       id: 1,
+      ownerId: 'cmwpmxeqm0000oyi5626zgrgl',
       title: 'Tech Innovation Day',
       description: 'A technology and innovation conference.',
       location: 'Main Hall',
@@ -20,6 +28,7 @@ export class EventsService {
     },
     {
       id: 2,
+      ownerId: 'cmwpmxeqm0000oyi5626zgrgl',
       title: 'Web Development Workshop',
       description: 'Learn modern web development.',
       location: 'Computer Lab',
@@ -29,6 +38,7 @@ export class EventsService {
     },
     {
       id: 3,
+      ownerId: 'cmx2utq5g000095i5z1betsto',
       title: 'Campus Football Tournament',
       description: 'Annual college football competition.',
       location: 'Sports Field',
@@ -38,6 +48,7 @@ export class EventsService {
     },
     {
       id: 4,
+      ownerId: 'cmx2utq5g000095i5z1betsto',
       title: 'Entrepreneurship Seminar',
       description: 'Explore business and entrepreneurship.',
       location: 'Conference Room',
@@ -47,6 +58,7 @@ export class EventsService {
     },
     {
       id: 5,
+      ownerId: 'cmwpmxeqm0000oyi5626zgrgl',
       title: 'Cultural Festival',
       description: 'Celebrate different cultures.',
       location: 'Main Hall',
@@ -91,8 +103,26 @@ export class EventsService {
     },
   ];
 
-  // Get all events with filtering, sorting and pagination
-  findAll(query: FindEventsQueryDto) {
+  // Check whether a user can view an event
+  private canViewEvent(event: Event, userId: string, roles: string[]) {
+    if (roles.includes('admin')) return true;
+    if (roles.includes('organizer')) return event.ownerId === userId;
+    if (roles.includes('student')) return event.isPublished;
+    return false;
+  }
+
+  private findVisibleEvent(id: string, userId: string, roles: string[]) {
+    const event = this.findOne(id);
+
+    if (!this.canViewEvent(event, userId, roles)) {
+      throw new NotFoundException('Event not found');
+    }
+
+    return event;
+  }
+
+  // Get all visible events with filtering, sorting and pagination
+  findAll(query: FindEventsQueryDto, userId: string, roles: string[]) {
     const {
       category,
       location,
@@ -104,7 +134,9 @@ export class EventsService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 5;
 
-    let result = [...this.events];
+    let result = this.events.filter(
+      (event) => this.canViewEvent(event, userId, roles),
+    );
 
     // 1. Filtering
     if (category) {
@@ -152,16 +184,18 @@ export class EventsService {
   }
 
   // Get upcoming events
-  findUpcoming() {
+  findUpcoming(userId: string, roles: string[]) {
     const today = new Date().toISOString().split('T')[0];
 
     return this.events.filter(
-      (event) => event.eventDate >= today,
+      (event) =>
+        event.eventDate >= today &&
+        this.canViewEvent(event, userId, roles),
     );
   }
 
   // Get one event
-  findOne(id: string) {
+  findOne(id: string, userId?: string, roles?: string[]) {
     const event = this.events.find(
       (event) => event.id === Number(id),
     );
@@ -170,12 +204,16 @@ export class EventsService {
       throw new NotFoundException('Event not found');
     }
 
+    if (userId && roles && !this.canViewEvent(event, userId, roles)) {
+      throw new NotFoundException('Event not found');
+    }
+
     return event;
   }
 
   // Get sessions belonging to an event
-  findSessions(eventId: string) {
-    this.findOne(eventId);
+  findSessions(eventId: string, userId: string, roles: string[]) {
+    this.findVisibleEvent(eventId, userId, roles);
 
     return this.sessions.filter(
       (session) => session.eventId === Number(eventId),
@@ -183,8 +221,13 @@ export class EventsService {
   }
 
   // Get one session belonging to an event
-  findOneSession(eventId: string, sessionId: string) {
-    this.findOne(eventId);
+  findOneSession(
+    eventId: string,
+    sessionId: string,
+    userId: string,
+    roles: string[],
+  ) {
+    this.findVisibleEvent(eventId, userId, roles);
 
     const session = this.sessions.find(
       (session) =>
@@ -200,9 +243,10 @@ export class EventsService {
   }
 
   // Create an event
-  create(dto: CreateEventDto) {
+  create(dto: CreateEventDto, ownerId: string) {
     const newEvent: Event = {
       id: Math.max(0, ...this.events.map((event) => event.id)) + 1,
+      ownerId,
       ...dto,
     };
 
@@ -210,4 +254,125 @@ export class EventsService {
 
     return newEvent;
   }
+
+  // Check whether the user can manage an event
+  private assertCanManageEvent(
+    eventId: string,
+    userId: string,
+    roles: string[],
+  ): Event {
+    const event = this.findOne(eventId);
+
+    if (roles.includes('admin')) {
+      return event;
+    }
+
+    if (
+      roles.includes('organizer') &&
+      event.ownerId === userId
+    ) {
+      return event;
+    }
+
+    throw new ForbiddenException(
+      'You are not allowed to manage this event',
+    );
+  }
+
+  // Update an event
+  update(
+    id: string,
+    dto: UpdateEventDto,
+    userId: string,
+    roles: string[],
+  ) {
+    const event = this.assertCanManageEvent(id, userId, roles);
+
+    Object.assign(event, dto);
+
+    return event;
+  }
+
+  // Delete an event and its sessions
+  remove(
+    id: string,
+    userId: string,
+    roles: string[],
+  ) {
+    this.assertCanManageEvent(id, userId, roles);
+
+    this.events = this.events.filter(
+      (event) => event.id !== Number(id),
+    );
+
+    this.sessions = this.sessions.filter(
+      (session) => session.eventId !== Number(id),
+    );
+
+    return {
+      message: 'Event deleted successfully',
+    };
+  }
+
+  // Create a session for an event
+  createSession(
+    eventId: string,
+    dto: CreateSessionDto,
+    userId: string,
+    roles: string[],
+  ) {
+    this.assertCanManageEvent(eventId, userId, roles);
+
+    const newSession: Session = {
+      id: Math.max(0, ...this.sessions.map((session) => session.id)) + 1,
+      eventId: Number(eventId),
+      ...dto,
+    };
+
+    this.sessions.push(newSession);
+
+    return newSession;
+  }
+
+  // Update a session
+  updateSession(
+    eventId: string,
+    sessionId: string,
+    dto: UpdateSessionDto,
+    userId: string,
+    roles: string[],
+  ) {
+    this.assertCanManageEvent(eventId, userId, roles);
+
+    const session = this.findOneSession(eventId, sessionId, userId, roles);
+
+    Object.assign(session, dto);
+
+    return session;
+  }
+
+  // Delete a session
+  removeSession(
+    eventId: string,
+    sessionId: string,
+    userId: string,
+    roles: string[],
+  ) {
+    this.assertCanManageEvent(eventId, userId, roles);
+
+    this.findOneSession(eventId, sessionId, userId, roles);
+
+    this.sessions = this.sessions.filter(
+      (session) =>
+        !(
+          session.id === Number(sessionId) &&
+          session.eventId === Number(eventId)
+        ),
+    );
+
+    return {
+      message: 'Session deleted successfully',
+    };
+  }
+
 }
