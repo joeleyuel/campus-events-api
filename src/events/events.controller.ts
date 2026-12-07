@@ -9,6 +9,7 @@ import {
   Query,
   Req,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 
 import { EventsService } from './events.service';
@@ -17,6 +18,7 @@ import { UpdateEventDto } from './dto/update-event.dto';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { FindEventsQueryDto } from './dto/find-events-query.dto';
+import { TimingInterceptor } from '../common/timing/timing.interceptor';
 
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -29,7 +31,7 @@ interface AuthenticatedRequest {
     roles: string[];
   };
 }
-
+@UseInterceptors(TimingInterceptor)
 @Controller('events')
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
